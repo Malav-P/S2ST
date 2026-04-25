@@ -18,12 +18,13 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from mppi_st import MPPIConfig, optimize, simulate_open_loop
-from mppi_st.cost import slew_cost, equator_proximity_cost
+from mppi_st.cost import slew_cost, equator_proximity_cost, geodesic_distance_cost
 
+target = np.random.standard_normal(3)
+target /= np.linalg.norm(target)  # random target point on S²
 
 def cost_fn(trajectories, controls):
-    return slew_cost(controls) + 5.0 * equator_proximity_cost(trajectories)
-
+    return slew_cost(controls) + 5.0 * geodesic_distance_cost(trajectories, target=target)
 
 def sphere_surface(n: int = 40):
     u = np.linspace(0, 2 * np.pi, n)

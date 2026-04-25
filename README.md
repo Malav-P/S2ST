@@ -163,3 +163,7 @@ We formulate spacecraft pointing as a **geometric MPPI problem on the unit spher
 
 This provides a neural-network-free framework for active sensing and trajectory optimization on manifolds.
 
+
+
+## TODO:
+- develop a cost model that places the satellite along an orbit, and calculate targets in FOV

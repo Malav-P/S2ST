@@ -36,6 +36,24 @@ def equator_proximity_cost(trajectories: np.ndarray) -> np.ndarray:
     return np.sum((trajectories[:, :, 2]) ** 2, axis=1)
 
 
+def geodesic_distance_cost(
+    trajectories: np.ndarray,
+    target: np.ndarray,
+) -> np.ndarray:
+    """Sum of geodesic distances from each trajectory state to a target point.
+
+    Encourages the pointing direction to stay near `target` throughout the
+    horizon. Zero when the pointing direction equals `target` at every step.
+
+    trajectories: (K, T+1, 3) unit vectors
+    target:       (3,) unit vector on S²
+    Returns:      (K,) scalar cost per rollout
+    """
+    dots = np.sum(trajectories * target, axis=-1)           # (K, T+1)
+    distances = np.arccos(np.clip(dots, -1.0, 1.0))         # (K, T+1), radians
+    return distances.sum(axis=-1)                            # (K,)
+
+
 def coverage_reward(K: int) -> np.ndarray:
     """Stub: returns zero reward for all rollouts.
 
