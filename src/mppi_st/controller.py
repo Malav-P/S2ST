@@ -1,5 +1,5 @@
 """
-MPPI controller: weight computation, control update, and full step.
+MPPI controller: weight computation, trajectory update, and full step.
 """
 
 from collections.abc import Callable
@@ -7,10 +7,11 @@ from collections.abc import Callable
 import numpy as np
 
 from .config import MPPIConfig
-from .rollout import rollout_and_sample
+from .geometry import normalize
+from .rollout import perturb_trajectory
 
-CostFn = Callable[[np.ndarray, np.ndarray], np.ndarray]
-"""cost_fn(trajectories: (K,T+1,3), controls: (K,T,3)) -> (K,) costs"""
+CostFn = Callable[[np.ndarray], np.ndarray]
+"""cost_fn(trajectories: (K, T+1, 3)) -> (K,) costs"""
 
 
 def mppi_weights(costs: np.ndarray, lambda_mppi: float) -> np.ndarray:
@@ -32,54 +33,50 @@ def mppi_weights(costs: np.ndarray, lambda_mppi: float) -> np.ndarray:
 
 
 def mppi_update(
-    u_nominal: np.ndarray,
+    x_nominal: np.ndarray,
     epsilon: np.ndarray,
     weights: np.ndarray,
 ) -> np.ndarray:
-    """Update the nominal control sequence via weighted noise blending.
+    """Update the nominal trajectory via weighted noise blending.
 
-    u_nominal: (T, 3) current nominal controls
-    epsilon:   (K, T, 3) noise samples used in rollouts
+    Applies the OG MPPI additive update in trajectory space: adds the
+    weighted noise to each waypoint, then normalizes back onto S².
+
+    x_nominal: (T+1, 3) current nominal trajectory
+    epsilon:   (K, T+1, 3) tangent-space noise samples
     weights:   (K,) MPPI weights
 
-    Returns: (T, 3) updated nominal controls
+    Returns: (T+1, 3) updated nominal trajectory (unit vectors)
     """
-    weighted_eps = (weights[:, np.newaxis, np.newaxis] * epsilon).sum(axis=0)
-    return u_nominal + weighted_eps
+    weighted_eps = (weights[:, np.newaxis, np.newaxis] * epsilon).sum(axis=0)  # (T+1, 3)
+    return normalize(x_nominal + weighted_eps)
 
 
 def mppi_step(
-    x0: np.ndarray,
-    u_nominal: np.ndarray,
+    x_nominal: np.ndarray,
     cfg: MPPIConfig,
     rng: np.random.Generator,
     cost_fn: CostFn,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
-    """Execute one full MPPI iteration.
+    """Execute one full MPPI iteration in trajectory space.
 
-    Noise sampling and rollout are interleaved (see rollout_and_sample):
-    at each step t, noise is projected against the actual perturbed state,
-    so it lies in the correct tangent space by construction.
+    Perturbs all T+1 waypoints independently, evaluates costs on the
+    perturbed trajectories, then updates the nominal via weighted blending.
 
-    x0:        (3,) current pointing direction
-    u_nominal: (T, 3) current nominal control sequence
+    x_nominal: (T+1, 3) current nominal pointing trajectory
     cfg:       MPPIConfig
     rng:       numpy random Generator
-    cost_fn:   cost_fn(trajectories, applied_controls) -> (K,) costs
+    cost_fn:   cost_fn(trajectories: (K, T+1, 3)) -> (K,) costs
 
     Returns:
-        u_updated:    (T, 3) updated nominal control sequence
+        x_updated:    (T+1, 3) updated nominal trajectory
         trajectories: (K, T+1, 3) all K rollout trajectories
         info:         dict with keys 'costs', 'weights', 'epsilon'
     """
-    # Sample noise and roll out — interleaved so noise is always tangent
-    trajectories, epsilon, applied_controls = rollout_and_sample(
-        x0, u_nominal, cfg, rng
-    )
-
-    costs = cost_fn(trajectories, applied_controls)
+    trajectories, epsilon = perturb_trajectory(x_nominal, cfg, rng)
+    costs = cost_fn(trajectories)
     weights = mppi_weights(costs, cfg.lambda_mppi)
-    u_updated = mppi_update(u_nominal, epsilon, weights)
+    x_updated = mppi_update(x_nominal, epsilon, weights)
 
     info = {"costs": costs, "weights": weights, "epsilon": epsilon}
-    return u_updated, trajectories, info
+    return x_updated, trajectories, info

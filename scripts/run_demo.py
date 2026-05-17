@@ -1,12 +1,13 @@
 """
-MPPI offline optimization demo — equator proximity cost.
+MPPI offline optimization demo — equatorial target tracking.
 
 Optimizes a pointing schedule from x0 = north pole [0, 0, 1].
-The cost rewards trajectories that move toward the equatorial plane (z = 0).
+The target is a point moving along the equator at constant angular speed,
+completing one full revolution over the planning horizon.
 
 Plots:
-  1. 3D sphere — pointing trajectory (should move away from pole toward equator)
-  2. |z| vs timestep — should decrease along the trajectory
+  1. 3D sphere — pointing trajectory vs. target track (should follow the equator)
+  2. Tracking error vs. timestep — geodesic distance to target at each step
   3. Best rollout cost per MPPI iteration (convergence)
 """
 
@@ -18,13 +19,21 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from mppi_st import MPPIConfig, optimize, simulate_open_loop
-from mppi_st.cost import slew_cost, equator_proximity_cost, geodesic_distance_cost
+from mppi_st.cost import slew_cost, tracking_cost
 
-target = np.random.standard_normal(3)
-target /= np.linalg.norm(target)  # random target point on S²
 
-def cost_fn(trajectories, controls):
-    return slew_cost(controls) + 5.0 * geodesic_distance_cost(trajectories, target=target)
+def make_target_trajectory(T: int, revolutions: float = 1.0) -> np.ndarray:
+    """Generate a target sequence moving along a path
+
+    T:           planning horizon (number of steps)
+    revolutions: number of full circles completed over the horizon
+
+    Returns: (T+1, 3) trajectory of target
+    """
+    t = np.arange(T + 1)
+    omega = 2 * np.pi * revolutions / T
+    return np.column_stack([np.cos(omega * t), np.sin(omega * t), np.sin(2*omega * t)])
+
 
 def sphere_surface(n: int = 40):
     u = np.linspace(0, 2 * np.pi, n)
@@ -38,52 +47,57 @@ def sphere_surface(n: int = 40):
 def main():
     rng = np.random.default_rng(42)
 
-    cfg = MPPIConfig(K=256, T=20, sigma=0.12, lambda_mppi=0.5)
-    x0 = np.array([0.0, 0.0, 1.0])  # north pole
+    cfg = MPPIConfig(K=16, T=20, sigma=0.05, lambda_mppi=0.3)
+    x0 = np.array([1, 0, 0.0])  # equatorial start
 
-    print(f"Optimizing from north pole: K={cfg.K}, T={cfg.T}, sigma={cfg.sigma}")
-    result = optimize(x0, cfg, cost_fn, n_iter=100, rng=rng)
+    targets = make_target_trajectory(cfg.T, revolutions=1.0)  # (T+1, 3)
+
+    def cost_fn(trajectories):
+        return tracking_cost(trajectories, targets/np.linalg.norm(targets, axis=-1, keepdims=True)) +  0.01*slew_cost(trajectories)
+
+    print(f"Tracking equatorial target: K={cfg.K}, T={cfg.T}, sigma={cfg.sigma}")
+    result = optimize(x0, cfg, cost_fn, n_iter=500, rng=rng)
     print(f"Initial cost: {result.cost_history[0]:.4f}")
     print(f"Final cost:   {result.cost_history[-1]:.4f}")
 
-    sim = simulate_open_loop(x0, result.u_nominal)
-    pointing = sim.pointing           # (T+1, 3)
-    controls = sim.controls_applied   # (T, 3)
+    sim = simulate_open_loop(result.x_nominal)
+    pointing = sim.pointing  # (T+1, 3)
 
-    print(f"Initial |z|: {abs(x0[2]):.4f}")
-    print(f"Final   |z|: {abs(pointing[-1, 2]):.4f}")
+    # Tracking error: geodesic distance to target at each timestep
+    dots = np.sum(pointing * targets, axis=-1)
+    tracking_error = np.arccos(np.clip(dots, -1.0, 1.0))  # radians
+
+    print(f"Mean tracking error: {np.degrees(tracking_error.mean()):.2f} deg")
+    print(f"Max  tracking error: {np.degrees(tracking_error.max()):.2f} deg")
 
     norms = np.linalg.norm(pointing, axis=-1)
-    print(f"Pointing norms — min: {norms.min():.15f}, max: {norms.max():.15f}")
-    assert np.allclose(norms, 1.0, atol=1e-12), f"Unit norm violated! Max deviation: {np.abs(norms - 1.0).max()}"
-    print("All pointing directions are unit vectors. ✓")
+    assert np.allclose(norms, 1.0, atol=1e-12), "Unit norm violated!"
 
     fig = plt.figure(figsize=(15, 4))
 
     # 1. 3D trajectory on sphere
     ax1 = fig.add_subplot(131, projection="3d")
     xs, ys, zs = sphere_surface()
-    ax1.plot_surface(xs, ys, zs, alpha=0.08, color="steelblue")
-    # Draw equator ring
-    theta = np.linspace(0, 2 * np.pi, 100)
-    ax1.plot(np.cos(theta), np.sin(theta), np.zeros(100),
-             "--", color="gray", linewidth=1, alpha=0.5, label="equator")
+    ax1.plot_surface(xs, ys, zs, alpha=0.06, color="steelblue")
+    theta = np.linspace(0, 2 * np.pi, 200)
+    ax1.plot(np.cos(theta), np.sin(theta), np.zeros(200),
+             "--", color="gray", linewidth=1, alpha=0.4, label="equator")
+    ax1.plot(targets[:, 0], targets[:, 1], targets[:, 2],
+             "s--", color="limegreen", markersize=4, linewidth=1, label="target")
     ax1.plot(pointing[:, 0], pointing[:, 1], pointing[:, 2],
-             "o-", color="crimson", markersize=4, linewidth=1.5, label="trajectory")
+             "o-", color="crimson", markersize=4, linewidth=1.5, label="pointing")
     ax1.scatter(*x0, color="green", s=80, zorder=5, label="start")
-    ax1.scatter(*pointing[-1], color="orange", s=80, zorder=5, label="end")
-    ax1.set_title("Pointing trajectory on S²")
+    ax1.set_box_aspect([1, 1, 1])
+    ax1.set_title("Pointing vs. equatorial target")
     ax1.legend(fontsize=7)
 
-    # 2. |z| vs timestep
+    # 2. Tracking error vs timestep
     ax2 = fig.add_subplot(132)
-    ax2.plot(np.abs(pointing[:, 2]), "o-", color="steelblue", markersize=4)
-    ax2.axhline(0, color="gray", linestyle="--", linewidth=1, label="equator (z=0)")
+    ax2.plot(np.degrees(tracking_error), "o-", color="crimson", markersize=4)
     ax2.set_xlabel("Timestep")
-    ax2.set_ylabel("|z|  (0 = equator, 1 = pole)")
-    ax2.set_title("|z| along trajectory")
-    ax2.set_ylim(-0.05, 1.05)
-    ax2.legend(fontsize=8)
+    ax2.set_ylabel("Tracking error (deg)")
+    ax2.set_title("Geodesic distance to target")
+    ax2.axhline(0, color="gray", linestyle="--", linewidth=1)
 
     # 3. Convergence
     ax3 = fig.add_subplot(133)

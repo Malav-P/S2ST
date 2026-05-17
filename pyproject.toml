@@ -3,7 +3,7 @@ name = "mppi-st"
 version = "0.1.0"
 description = "MPPI controller for spacecraft pointing on S²"
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.11"
 dependencies = [
     "numpy>=2.0",
     "matplotlib>=3.9",

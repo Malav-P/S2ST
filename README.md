@@ -1,169 +1,80 @@
-# MPPI on the Unit Sphere for Active Sensing
+# MPPI-ST: Spacecraft Pointing Optimization on S²
 
-## 1. Problem Setup
-We consider a spacecraft (or sensor platform) whose **pointing direction** is modeled as a unit vector on the sphere:
-
-$$
-x_t \in S^2, \quad \|x_t\| = 1
-$$
-
-The goal is to control the pointing direction over time in order to:
-- Maximize visibility of targets in a field-of-view (FOV)
-- Minimize control effort (slew cost)
-
-This is formulated as a **sampling-based optimal control problem** solved using MPPI.
+Trajectory optimization for spacecraft sensor pointing on the unit sphere $S^2$, with two complementary formulations: a gradient-free sampling approach (MPPI) and a gradient-based approach (DDP).
 
 ---
 
-## 2. State and Control Representation
+## Problem Setup
 
-### State
-The state is the pointing direction:
-$$
-x_t \in S^2
-$$
-
-### Control
-Control is defined in the **tangent space of the sphere**:
-$$
-u_t \in T_{x_t}S^2
-$$
-
-This represents an instantaneous rotational / pointing change.
+A spacecraft sensor's **pointing direction** is a unit vector $x \in S^2$. The goal is to find a sequence of pointing directions over a horizon $T$ that maximizes target visibility while minimizing slew cost.
 
 ---
 
-## 3. Dynamics (Geodesic Update)
-The system evolves on the sphere using the exponential map:
+## Formulation 1: Trajectory-Space MPPI
 
-$$
-x_{t+1} = \exp_{x_t}(u_t)
-$$
+**Optimization variable:** the full pointing trajectory $X = [x_0, \ldots, x_T]$, $x_t \in S^2$.
 
-Equivalent closed-form update:
+**How it works:** $K$ perturbed trajectories are sampled by injecting tangent-space Gaussian noise at each waypoint via the $S^2$ exponential map. Each trajectory is scored by a cost function, and the nominal is updated as the importance-weighted average of the noise — no gradients required.
 
-$$
-x_{t+1} = \cos(\|u_t\|) x_t + \sin(\|u_t\|) \frac{u_t}{\|u_t\|}
-$$
+**Cost terms:**
+- *Slew cost* — penalizes large geodesic steps: $\sum_t d_g(x_t, x_{t+1})^2$
+- *FOV visibility cost* — rewards centroiding on detectable targets inside a cone-shaped field of view, gated by apparent magnitude
 
-This ensures:
-- The state remains on the unit sphere
-- Motion follows geodesics (great circles)
+**Key properties:**
+- Gradient-free; handles non-smooth and discontinuous costs
+- Waypoints stay on $S^2$ exactly (tangent-space noise + exp map)
+- Cost functions are composable callables `(K, T+1, 3) -> (K,)`
 
----
-
-## 4. Control Sampling in MPPI
-
-At each iteration, MPPI samples K control trajectories.
-
-### Noise model
-We sample Gaussian noise in ambient space:
-$$
-w \sim \mathcal{N}(0, \sigma^2 I)
-$$
-
-Then project onto tangent space:
-$$
-u_t = w - (w^\top x_t) x_t
-$$
-
-This produces valid tangent-space controls.
+See [`docs/MPPI.md`](docs/MPPI.md) for the full formulation and [`docs/theory.md`](docs/theory.md) for the KL-regularized optimal control derivation.
 
 ---
 
-## 5. Rollout Procedure
-For each sampled trajectory k:
+## Formulation 2: DDP on S²
 
-1. Initialize state: \(x_0\)
-2. For t = 0...T:
-   - Sample control: \(u_t^{(k)}\)
-   - Propagate dynamics using geodesic update
-   - Evaluate FOV visibility of targets
+**Optimization variable:** control sequence $u_0, \ldots, u_{T-1}$, $u_k \in \mathbb{R}^3$ (angular velocities).
+
+**Dynamics:** the pointing direction is propagated exactly on $S^2$ via the SO(3) exponential map:
+
+$$
+x_{k+1} = \exp(\Delta t\,[u_k]_\times)\,x_k
+$$
+
+**Cost:** log-sum-exp over target alignments rewards soft attention across multiple targets, plus a quadratic control penalty:
+
+$$
+\ell(x_k, u_k) = -\frac{1}{\beta}\log\sum_i \exp\!\left(\beta\, x_k^\top x_k^{(i)}\right) + u_k^\top R\, u_k
+$$
+
+**Key properties:**
+- Exact Jacobians available in closed form ($A_k = R_k$, $B_k = -\Delta t\,[x_{k+1}]_\times J_L(\Delta t\, u_k)$)
+- Unit norm preserved exactly at every step
+- Smooth cost enables second-order optimization via iLQR (Gauss-Newton approximation of DDP)
+
+See [`docs/DDP.md`](docs/DDP.md) for the full formulation and iLQR Jacobians.
 
 ---
 
-## 6. Cost Function
-Each trajectory is assigned a cost composed of two terms:
+## Project Structure
 
-### 6.1 Control (Slew) Cost
-Penalizes aggressive pointing changes:
-$$
-J_{\text{ctrl}} = \sum_t \|u_t\|^2
-$$
+```
+src/mppi_st/
+    config.py       — MPPIConfig dataclass (K, T, sigma, lambda_mppi)
+    rollout.py      — perturb_trajectory(): tangent-space noise + exp_map
+    controller.py   — mppi_weights(), mppi_update(), mppi_step()
+    cost.py         — slew_cost, fov_visibility_cost, tracking_cost, ...
+    simulate.py     — optimize(), simulate_open_loop()
+    dynamics.py     — CR3BP integrator, gen_state_history(), get_sun_trajectory()
+    geometry.py     — exp_map, project_to_tangent, normalize
 
----
+docs/
+    MPPI.md         — trajectory-space MPPI formulation
+    DDP.md          — iLQR formulation with first-order dynamics Jacobians
+    adjoint.md      — adjoint gradient method (first-order, exact, no Hessian)
+    greedy_baseline.md — greedy LSE controller derivation and comparison
+    theory.md       — KL-regularized optimal control derivation
 
-### 6.2 Visibility Cost / Reward
-Encourages observing unique targets:
-$$
-J_{\text{vis}} = -\lambda \cdot |S|
-$$
-where:
-- \(S\) = set of unique targets observed during rollout
-
----
-
-### 6.3 Total Cost
-$$
-J = J_{\text{ctrl}} + J_{\text{vis}}
-$$
-
----
-
-## 7. MPPI Update Rule
-
-Each trajectory receives weight:
-$$
-w_k = \exp(-J_k / \lambda_{\text{MPPI}})
-$$
-
-The nominal control sequence is updated as:
-$$
-\bar{u}_t \leftarrow \bar{u}_t + \frac{\sum_k w_k \epsilon_t^{(k)}}{\sum_k w_k}
-$$
-
-where \(\epsilon_t^{(k)}\) is the sampled noise.
-
----
-
-## 8. Key Properties of the Method
-
-### Advantages
-- No need for gradients
-- Handles discontinuous visibility rewards
-- Naturally supports trajectory-level objectives
-- Geometrically consistent control on \(S^2\)
-
-### Challenges
-- Visibility cost is non-smooth and discrete
-- Requires sufficient sampling for stability
-- Performance depends on noise scale and horizon
-
----
-
-## 9. Interpretation
-
-This method can be viewed as:
-
-> Sampling-based optimal control on a Riemannian manifold (the sphere), where the objective is active sensing / coverage maximization under energy constraints.
-
-It is closely related to:
-- Active vision planning
-- Coverage control
-- Sampling-based MPC (MPPI / CEM)
-
----
-
-## 10. Summary
-
-We formulate spacecraft pointing as a **geometric MPPI problem on the unit sphere**, where:
-- Controls are tangent-space perturbations
-- Dynamics evolve via geodesic updates
-- Costs combine slew energy and visibility coverage
-
-This provides a neural-network-free framework for active sensing and trajectory optimization on manifolds.
-
-
-
-## TODO:
-- develop a cost model that places the satellite along an orbit, and calculate targets in FOV
+scripts/
+    run_demo.py             — basic MPPI pointing demo on S²
+    run_fov_demo.py         — full astrodynamics FOV tracking demo
+    test_sphere_dynamics.py — SO(3) dynamics visualization on S²
+```
