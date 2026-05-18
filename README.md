@@ -1,6 +1,6 @@
 # MPPI-ST: Spacecraft Pointing Optimization on S²
 
-Trajectory optimization for spacecraft sensor pointing on the unit sphere $S^2$, with two complementary formulations: a gradient-free sampling approach (MPPI) and a gradient-based approach (DDP).
+Trajectory optimization for spacecraft sensor pointing on the unit sphere $S^2$, with two complementary formulations: a gradient-free sampling approach (MPPI) and a gradient-based approach (iLQR / adjoint).
 
 ---
 
@@ -29,7 +29,7 @@ See [`docs/MPPI.md`](docs/MPPI.md) for the full formulation and [`docs/theory.md
 
 ---
 
-## Formulation 2: DDP on S²
+## Formulation 2: iLQR / Adjoint on S²
 
 **Optimization variable:** control sequence $u_0, \ldots, u_{T-1}$, $u_k \in \mathbb{R}^3$ (angular velocities).
 
@@ -48,9 +48,9 @@ $$
 **Key properties:**
 - Exact Jacobians available in closed form ($A_k = R_k$, $B_k = -\Delta t\,[x_{k+1}]_\times J_L(\Delta t\, u_k)$)
 - Unit norm preserved exactly at every step
-- Smooth cost enables second-order optimization via iLQR (Gauss-Newton approximation of DDP)
+- Smooth cost enables gradient-based optimization via iLQR (second-order) or the adjoint method (first-order)
 
-See [`docs/DDP.md`](docs/DDP.md) for the full formulation and iLQR Jacobians.
+See [`docs/iLQR.md`](docs/iLQR.md) for the full formulation and Jacobians, and [`docs/adjoint.md`](docs/adjoint.md) for the adjoint gradient method.
 
 ---
 
@@ -67,14 +67,15 @@ src/mppi_st/
     geometry.py     — exp_map, project_to_tangent, normalize
 
 docs/
-    MPPI.md         — trajectory-space MPPI formulation
-    DDP.md          — iLQR formulation with first-order dynamics Jacobians
-    adjoint.md      — adjoint gradient method (first-order, exact, no Hessian)
+    MPPI.md            — trajectory-space MPPI formulation
+    iLQR.md            — iLQR formulation with SO(3) Jacobians
+    adjoint.md         — adjoint gradient method (first-order, exact, no Hessian)
     greedy_baseline.md — greedy LSE controller derivation and comparison
-    theory.md       — KL-regularized optimal control derivation
+    theory.md          — KL-regularized optimal control derivation
 
 scripts/
-    run_demo.py             — basic MPPI pointing demo on S²
-    run_fov_demo.py         — full astrodynamics FOV tracking demo
-    test_sphere_dynamics.py — SO(3) dynamics visualization on S²
+    run_demo.py                — basic MPPI pointing demo on S²
+    run_fov_demo.py            — full astrodynamics FOV tracking demo
+    test_sphere_dynamics.py    — SO(3) dynamics visualization on S²
+    compare_greedy_adjoint.py  — greedy vs adjoint gradient method comparison
 ```

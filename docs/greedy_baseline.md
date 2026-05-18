@@ -1,6 +1,6 @@
 # Greedy LSE Controller — Baseline for iLQR Comparison
 
-The greedy controller is the zero-horizon baseline for the DDP problem: at each timestep, ignore the planning horizon and immediately rotate toward the soft-attention-weighted target average. It falls directly from the LSE cost gradient and requires no backward pass or optimization.
+The greedy controller is the zero-horizon baseline for the iLQR/adjoint problem: at each timestep, ignore the planning horizon and immediately rotate toward the soft-attention-weighted target average. It falls directly from the LSE cost gradient and requires no backward pass or optimization.
 
 ---
 
@@ -113,4 +113,4 @@ The greedy controller uses only current target positions; iLQR may temporarily p
 - No occlusions or future constraints
 - Responsive tracking is sufficient
 
-Expected to recover ~80% of DDP performance with a fraction of the implementation cost — making it a strong baseline for any comparative study.
+Expected to recover ~80% of adjoint/iLQR performance with a fraction of the implementation cost — making it a strong baseline for any comparative study.

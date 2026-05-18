@@ -1,7 +1,7 @@
 """
-Test script: propagate the DDP sphere dynamics and visualize trajectories.
+Test script: propagate the SO(3) sphere dynamics and visualize trajectories.
 
-Dynamics (from docs/DDP.md):
+Dynamics (from docs/iLQR.md):
     x_{k+1} = exp(dt * [u_k]_x) @ x_k
 
 where [u]_x is the 3x3 skew-symmetric matrix for u and the matrix exponential

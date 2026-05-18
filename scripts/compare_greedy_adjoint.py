@@ -40,7 +40,7 @@ def rodrigues(omega):
     return np.eye(3) + np.sin(theta) * K + (1 - np.cos(theta)) * (K @ K)
 
 def left_jacobian(theta):
-    """SO(3) left Jacobian J_L(theta) — see docs/DDP.md."""
+    """SO(3) left Jacobian J_L(theta) — see docs/iLQR.md."""
     angle = np.linalg.norm(theta)
     if angle < 1e-9:
         return np.eye(3)
@@ -53,7 +53,7 @@ def dyn_step(x, u, dt):
     return rodrigues(dt * u) @ x
 
 def dyn_jac(x_k, u_k, dt):
-    """Returns A_k, B_k, x_{k+1} per docs/DDP.md."""
+    """Returns A_k, B_k, x_{k+1} per docs/iLQR.md."""
     theta  = dt * u_k
     R_k    = rodrigues(theta)
     x_next = R_k @ x_k
